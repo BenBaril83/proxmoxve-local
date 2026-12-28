@@ -1,24 +1,3 @@
-import 'dotenv/config'
-import { PrismaClient } from '../../prisma/generated/prisma/client.ts'
-import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3'
-import { existsSync, mkdirSync } from 'fs'
-import { dirname } from 'path'
-
-const globalForPrisma = globalThis;
-
-// Ensure database directory exists before initializing Prisma
-// DATABASE_URL format: file:/path/to/database.db
-const dbUrl = process.env.DATABASE_URL || 'file:./data/pve-scripts.db';
-const dbPath = dbUrl.replace(/^file:/, '');
-const dbDir = dirname(dbPath);
-
-if (!existsSync(dbDir)) {
-  console.log(`Creating database directory: ${dbDir}`);
-  mkdirSync(dbDir, { recursive: true });
-}
-
-const adapter = new PrismaBetterSqlite3({ url: dbUrl });
-
-export const prisma = globalForPrisma.prisma ?? new PrismaClient({ adapter });
-
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+// server.js (tsx) and the Next.js bundle (webpack) both use the .ts file.
+// This file only exists because webpack resolves .js before .ts.
+export * from "./db.ts";
