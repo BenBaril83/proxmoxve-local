@@ -58,7 +58,7 @@ npx prisma migrate dev --name my_change    # after editing schema.prisma
 - The server binds to `::`, so it needs IPv6 support in the kernel.
 - **Lint baseline** (at upstream `df783e6`): 58 errors, 18 warnings. Don't add to it. Don't mass-fix it either, as that creates merge conflicts. `npm run check` fails for the same reason.
 - **Tests are a placeholder** (`AlwaysPass.test.tsx`), so green tests prove nothing. Add real tests for new logic, preferably pure functions such as command builders and parsers. Test files go next to the code or in `__tests__/`.
-- CI (`.github/workflows/node.js.yml`) runs `npm ci`, build and test on pushes and PRs to `main`. It does not lint.
+- **CI does not currently run on this fork**, so run the checks above locally. As of 2026-12, no workflows are registered (GitHub disables Actions on new forks until the owner enables them), and `.github/workflows/node.js.yml` defines `permissions:` twice, which GitHub Actions rejects as invalid. Once both are fixed, it runs `npm ci`, build and test on pushes and PRs to `main`, but not lint.
 - Execution hosts need `ssh`, `sshpass` and `rsync` on the app machine, and `rsync` on the PVE host.
 
 ## Architecture
@@ -200,7 +200,7 @@ To keep merges easy:
 - Keep our migrations separate from upstream's, and don't change upstream's.
 - List our changes below.
 
-Pull requests: ours target **this fork's `main`**. Fill in `.github/pull_request_template.md`. Its rule that PRs must target the development branch applies only to contributions sent upstream; send those only when the owner asks. The release workflows and `CODEOWNERS` also come from upstream: `release-drafter` runs on every push to `main`, and "Publish draft release" pushes a version bump and a tag.
+Pull requests: ours target **this fork's `main`**. Fill in `.github/pull_request_template.md`. Its rule that PRs must target the development branch applies only to contributions sent upstream; send those only when the owner asks. The release workflows and `CODEOWNERS` also come from upstream: once Actions is enabled, `release-drafter` runs on every push to `main`, and "Publish draft release" pushes a version bump and a tag.
 
 ### Fork changes
 
