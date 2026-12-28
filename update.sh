@@ -5,17 +5,27 @@
 # before running it. Do NOT put complex logic here - keep it minimal.
 #
 # How it works:
-#   1. Fetches UPDATER_VERSION from the main branch on GitHub
+#   1. Fetches UPDATER_VERSION from the target release tag (or main) on GitHub
 #   2. Compares with the local UPDATER_VERSION
-#   3. If different -> downloads the new update-engine.sh from main
+#   3. If different -> downloads the new update-engine.sh from there
 #   4. Executes update-engine.sh with all original arguments
 
 set -euo pipefail
 
 # --- Configuration -----------------------------------------------------------
-REPO_OWNER="community-scripts"
-REPO_NAME="ProxmoxVE-Local"
-RAW_BASE="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main"
+REPO_OWNER="BenBaril83"
+REPO_NAME="proxmoxve-local"
+
+# Take the engine from the release being installed (first v* argument), or from
+# main when run by hand without a version.
+GIT_REF="main"
+for arg in "$@"; do
+    if [[ "$arg" == v* ]]; then
+        GIT_REF="$arg"
+        break
+    fi
+done
+RAW_BASE="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${GIT_REF}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENGINE_FILE="${SCRIPT_DIR}/update-engine.sh"
@@ -66,7 +76,7 @@ self_update() {
     fi
 
     msg_warn "Update engine outdated: local v${local_version} -> remote v${remote_version}"
-    msg "Downloading latest update-engine.sh from main branch..."
+    msg "Downloading update-engine.sh from ${GIT_REF}..."
 
     # Download new engine to a temp file first (atomic replace)
     local tmp_engine

@@ -5,15 +5,15 @@ import { spawn } from "child_process";
 import { env } from "~/env";
 import { existsSync, createWriteStream } from "fs";
 import stripAnsi from "strip-ansi";
+import {
+  type GitHubRelease,
+  UPDATE_REPO,
+  isInstallableTag,
+  publishedReleases,
+  versionFromTag,
+} from "~/server/lib/releases";
 
-interface GitHubRelease {
-  tag_name: string;
-  name: string;
-  published_at: string;
-  html_url: string;
-  body: string;
-  prerelease: boolean;
-}
+const RELEASES_API = `https://api.github.com/repos/${UPDATE_REPO}/releases`;
 
 // Helper function to fetch from GitHub API with optional authentication
 async function fetchGitHubAPI(url: string) {
@@ -28,6 +28,21 @@ async function fetchGitHubAPI(url: string) {
   }
   
   return fetch(url, { headers });
+}
+
+/** Newest release on the selected channel, or null when none is published. */
+async function fetchLatestRelease(): Promise<GitHubRelease | null> {
+  if (env.ALLOW_PRERELEASE === 'true') {
+    const response = await fetchGitHubAPI(RELEASES_API);
+    if (!response.ok) throw new Error(`GitHub API error: ${response.status}`);
+    return publishedReleases((await response.json()) as GitHubRelease[])[0] ?? null;
+  }
+
+  const response = await fetchGitHubAPI(`${RELEASES_API}/latest`);
+  // GitHub answers 404 when the repository has no published stable release
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`GitHub API error: ${response.status}`);
+  return (await response.json()) as GitHubRelease;
 }
 
 export const versionRouter = createTRPCRouter({
@@ -54,20 +69,9 @@ export const versionRouter = createTRPCRouter({
   getLatestRelease: publicProcedure
     .query(async () => {
       try {
-        const allowPrerelease = env.ALLOW_PRERELEASE === 'true';
-        let release: GitHubRelease;
-
-        if (allowPrerelease) {
-          const response = await fetchGitHubAPI('https://api.github.com/repos/community-scripts/ProxmoxVE-Local/releases');
-          if (!response.ok) throw new Error(`GitHub API error: ${response.status}`);
-          const releases: GitHubRelease[] = await response.json();
-          const sorted = releases.sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
-          if (!sorted[0]) throw new Error('No releases found');
-          release = sorted[0];
-        } else {
-          const response = await fetchGitHubAPI('https://api.github.com/repos/community-scripts/ProxmoxVE-Local/releases/latest');
-          if (!response.ok) throw new Error(`GitHub API error: ${response.status}`);
-          release = await response.json();
+        const release = await fetchLatestRelease();
+        if (!release) {
+          return { success: false, error: 'No releases found', release: null };
         }
         
         return {
@@ -75,7 +79,7 @@ export const versionRouter = createTRPCRouter({
           release: {
             tagName: release.tag_name,
             name: release.name,
-            publishedAt: release.published_at,
+            publishedAt: release.published_at ?? '',
             htmlUrl: release.html_url
           }
         };
@@ -96,22 +100,18 @@ export const versionRouter = createTRPCRouter({
         const versionPath = join(process.cwd(), 'VERSION');
         const currentVersion = (await readFile(versionPath, 'utf-8')).trim();
 
-        const allowPrerelease = env.ALLOW_PRERELEASE === 'true';
-        let release: GitHubRelease;
-
-        if (allowPrerelease) {
-          const response = await fetchGitHubAPI('https://api.github.com/repos/community-scripts/ProxmoxVE-Local/releases');
-          if (!response.ok) throw new Error(`GitHub API error: ${response.status}`);
-          const releases: GitHubRelease[] = await response.json();
-          const sorted = releases.sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
-          if (!sorted[0]) throw new Error('No releases found');
-          release = sorted[0];
-        } else {
-          const response = await fetchGitHubAPI('https://api.github.com/repos/community-scripts/ProxmoxVE-Local/releases/latest');
-          if (!response.ok) throw new Error(`GitHub API error: ${response.status}`);
-          release = await response.json();
+        const release = await fetchLatestRelease();
+        if (!release) {
+          return {
+            success: true,
+            currentVersion,
+            latestVersion: currentVersion,
+            isUpToDate: true,
+            updateAvailable: false,
+            releaseInfo: null
+          };
         }
-        const latestVersion = release.tag_name.replace('v', ''); 
+        const latestVersion = versionFromTag(release.tag_name);
         
 
         const isUpToDate = currentVersion === latestVersion;
@@ -125,7 +125,7 @@ export const versionRouter = createTRPCRouter({
           releaseInfo: {
             tagName: release.tag_name,
             name: release.name,
-            publishedAt: release.published_at,
+            publishedAt: release.published_at ?? '',
             htmlUrl: release.html_url,
             body: release.body
           }
@@ -148,7 +148,7 @@ export const versionRouter = createTRPCRouter({
   getAllReleases: publicProcedure
     .query(async () => {
       try {
-        const response = await fetchGitHubAPI('https://api.github.com/repos/community-scripts/ProxmoxVE-Local/releases');
+        const response = await fetchGitHubAPI(RELEASES_API);
         
         if (!response.ok) {
           throw new Error(`GitHub API error: ${response.status}`);
@@ -157,16 +157,15 @@ export const versionRouter = createTRPCRouter({
         const releases: GitHubRelease[] = await response.json();
         
         // Sort by published date (newest first)
-        const sortedReleases = releases
-          .filter(release => !release.tag_name.includes('beta') && !release.tag_name.includes('alpha'))
-          .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
+        const sortedReleases = publishedReleases(releases)
+          .filter(release => !release.tag_name.includes('beta') && !release.tag_name.includes('alpha'));
         
         return {
           success: true,
           releases: sortedReleases.map(release => ({
             tagName: release.tag_name,
             name: release.name,
-            publishedAt: release.published_at,
+            publishedAt: release.published_at ?? '',
             htmlUrl: release.html_url,
             body: release.body
           }))
@@ -247,26 +246,24 @@ export const versionRouter = createTRPCRouter({
   executeUpdate: publicProcedure
     .mutation(async () => {
       try {
+        // Resolve the release up front so that we install exactly the version
+        // the UI offered, and never touch the install when there is none.
+        const release = await fetchLatestRelease();
+        if (!release || !isInstallableTag(release.tag_name)) {
+          const reason = release
+            ? `Release tag "${release.tag_name}" is not supported: tags must look like v1.2.3`
+            : `No published release found in ${UPDATE_REPO}`;
+          return { success: false, message: reason, output: '', error: reason };
+        }
+
         const updateScriptPath = join(process.cwd(), 'update.sh');
         const logPath = join(process.cwd(), 'update.log');
         
         // Clear/create the log file
         await writeFile(logPath, '', 'utf-8');
         
-        // Determine which branch to fetch update.sh from.
-        // Prerelease installs live on the v1.0.0 branch; stable installs on main.
-        // Fetching from the wrong branch would downgrade a prerelease to stable.
-        let updateBranch = 'main';
-        try {
-          const versionPath = join(process.cwd(), 'VERSION');
-          const currentVersion = (await readFile(versionPath, 'utf-8')).trim();
-          if (currentVersion.includes('pre')) {
-            updateBranch = 'v1.0.0';
-          }
-        } catch {
-          // If VERSION can't be read, fall back to main
-        }
-        const updateScriptUrl = `https://raw.githubusercontent.com/community-scripts/ProxmoxVE-Local/${updateBranch}/update.sh`;
+        // Use the updater that shipped with the release being installed
+        const updateScriptUrl = `https://raw.githubusercontent.com/${UPDATE_REPO}/${release.tag_name}/update.sh`;
         try {
           const response = await fetch(updateScriptUrl);
           if (response.ok) {
@@ -287,7 +284,7 @@ export const versionRouter = createTRPCRouter({
         // Spawn the update script as a detached process using nohup
         // This allows it to run independently and kill the parent Node.js process
         // Redirect output to log file
-        const child = spawn('bash', [updateScriptPath], {
+        const child = spawn('bash', [updateScriptPath, release.tag_name], {
           cwd: process.cwd(),
           stdio: ['ignore', 'pipe', 'pipe'],
           shell: false,

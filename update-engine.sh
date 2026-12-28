@@ -10,8 +10,8 @@ set -euo pipefail # Exit on error, undefined vars, pipe failures
 trap 'echo "Error occurred at line $LINENO, command: $BASH_COMMAND"' ERR
 
 # Configuration
-REPO_OWNER="community-scripts"
-REPO_NAME="ProxmoxVE-Local"
+REPO_OWNER="BenBaril83"
+REPO_NAME="proxmoxve-local"
 GITHUB_API="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}"
 BACKUP_DIR="/tmp/pve-scripts-backup-$(date +%Y%m%d-%H%M%S)"
 DATA_DIR="./data"
@@ -142,7 +142,18 @@ get_release() {
 		return 0
 	fi
 
-	log "Fetching latest release information from GitHub (including pre-releases)..."
+	# Same channel setting as the web UI: stable only, unless pre-releases are on
+	local allow_prerelease="${ALLOW_PRERELEASE:-}"
+	if [ -f ".env" ] && grep -q "^ALLOW_PRERELEASE=" .env; then
+		allow_prerelease=$(grep "^ALLOW_PRERELEASE=" .env | tail -1 | cut -d'=' -f2- | tr -d "\"' \r")
+	fi
+
+	local releases_url="$GITHUB_API/releases/latest"
+	if [ "$allow_prerelease" = "true" ]; then
+		releases_url="$GITHUB_API/releases?per_page=30"
+	fi
+
+	log "Fetching latest release information from ${REPO_OWNER}/${REPO_NAME}..."
 
 	local curl_opts="-s --connect-timeout 15 --max-time 60 --retry 2 --retry-delay 3"
 
@@ -154,23 +165,23 @@ get_release() {
 		log "Using unauthenticated GitHub API request (lower rate limits)"
 	fi
 
-	# Fetch all releases (includes pre-releases) sorted by newest first
 	local releases_json
-	if ! releases_json=$(eval "curl $curl_opts \"$GITHUB_API/releases?per_page=5\""); then
+	if ! releases_json=$(eval "curl $curl_opts \"$releases_url\""); then
 		log_error "Failed to fetch release information from GitHub API (timeout or network error)"
 		exit 1
 	fi
 
-	# Check if response is valid JSON array
+	# Check if response is valid JSON
 	if ! echo "$releases_json" | jq empty 2>/dev/null; then
 		log_error "Invalid JSON response from GitHub API"
 		log "Response: $releases_json"
 		exit 1
 	fi
 
-	# Pick the first (newest) release — this includes pre-releases
+	# Pick the newest published release. Drafts are listed when the token has
+	# write access, but can't be installed.
 	local release_info
-	release_info=$(echo "$releases_json" | jq '.[0]')
+	release_info=$(echo "$releases_json" | jq 'if type == "array" then ([.[] | select(.draft | not)] | sort_by(.published_at) | last) else . end')
 
 	local tag_name
 	local download_url
@@ -182,7 +193,7 @@ get_release() {
 	is_prerelease=$(echo "$release_info" | jq -r '.prerelease')
 
 	if [ "$tag_name" = "null" ] || [ -z "$tag_name" ]; then
-		log_error "Failed to parse release information from API response"
+		log_error "No published release found in ${REPO_OWNER}/${REPO_NAME}"
 		log "Tag name: $tag_name"
 		exit 1
 	fi
@@ -1068,9 +1079,21 @@ main() {
 		SERVICE_WAS_RUNNING=false
 	fi
 
-	# Get release info (specific version or latest)
+	# Get release info (specific version or latest).
+	# "set -e" is inactive here because main runs inside "if !", so failures must
+	# be checked explicitly: continuing would delete the installed application.
 	local release_info
-	release_info=$(get_release "$target_version")
+	if ! release_info=$(get_release "$target_version") || [ -z "$release_info" ]; then
+		log_error "No release to install. Nothing was changed."
+		exit 1
+	fi
+
+	# Download and extract the release before touching the running application
+	local source_dir
+	if ! source_dir=$(download_release "$release_info") || [ ! -f "$source_dir/package.json" ]; then
+		log_error "Could not download the release. Nothing was changed."
+		exit 1
+	fi
 
 	# Backup data directory
 	backup_data
@@ -1081,10 +1104,6 @@ main() {
 	# Check Node.js version
 	check_node_version
 
-	# Download and extract release
-	local source_dir
-	source_dir=$(download_release "$release_info")
-
 	# Clear the original directory before updating
 	clear_original_directory
 
@@ -1093,6 +1112,11 @@ main() {
 		log_error "File update failed, rolling back..."
 		rollback
 	fi
+
+	# Record what was installed, so the UI compares against the release tag even
+	# if the VERSION file wasn't bumped before tagging
+	local installed_tag="${release_info%%|*}"
+	echo "${installed_tag#v}" >VERSION
 
 	# Restore .env and data directory before building
 	restore_backup_files
