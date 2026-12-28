@@ -6,7 +6,7 @@
 # versions (v1.0.0-pre1, v1.0.0-pre2, etc.) for testing purposes.
 #
 # Installation:
-#   curl -fsSL https://github.com/community-scripts/ProxmoxVE-Local/releases/download/v1.0.0-pre1/pre-release-updater.sh -o /opt/pve-local-prerelease-updater.sh
+#   curl -fsSL https://github.com/BenBaril83/proxmoxve-local/raw/main/pre-release-updater.sh -o /opt/pve-local-prerelease-updater.sh
 #   chmod +x /opt/pve-local-prerelease-updater.sh
 #
 # Usage:
@@ -21,8 +21,8 @@
 set -euo pipefail
 
 # --- Configuration -----------------------------------------------------------
-REPO_OWNER="community-scripts"
-REPO_NAME="ProxmoxVE-Local"
+REPO_OWNER="BenBaril83"
+REPO_NAME="proxmoxve-local"
 GITHUB_API="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}"
 INSTALL_DIR="/opt/ProxmoxVE-Local"
 BACKUP_DIR="/tmp/pve-prerelease-backup-$(date +%Y%m%d-%H%M%S)"

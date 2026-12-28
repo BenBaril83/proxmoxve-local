@@ -99,7 +99,7 @@ apt install -y nodejs
 #### Step 3: Clone and Setup Application
 ```bash
 # Clone the repository
-git clone https://github.com/community-scripts/ProxmoxVE-Local.git /opt/PVESciptslocal
+git clone https://github.com/BenBaril83/proxmoxve-local.git /opt/PVESciptslocal
 cd /opt/PVESciptslocal
 
 # Install dependencies and build
