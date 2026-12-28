@@ -2,7 +2,7 @@
 
 Guide for anyone (human or agent) working on this repository. `CLAUDE.md` imports this file, so shared guidance belongs here.
 
-This is **our fork of [community-scripts/ProxmoxVE-Local](https://github.com/community-scripts/ProxmoxVE-Local)**, used in our own Proxmox setup. We add our own features and keep pulling upstream changes. See [Maintaining the fork](#maintaining-the-fork).
+This is **our fork of [community-scripts/ProxmoxVE-Local](https://github.com/community-scripts/ProxmoxVE-Local)**, used in our own Proxmox setup. **The original project is archived (read-only) since late 2026**, so nothing more comes from there: this repository is where the app is maintained. See [Maintaining the project](#maintaining-the-project).
 
 ## What it does
 
@@ -16,7 +16,7 @@ PVE Scripts Local is a self-hosted web UI for the Proxmox VE community helper sc
 
 ## Read this first: traps
 
-1. **Some `src/server/` modules have both a `.js` and a `.ts` file. Edit only the `.ts`.** For `db`, `database-prisma`, `lib/autoSyncInit`, `lib/repositoryUrlValidation`, `lib/gitProvider/index` and `services/repositoryService`, the `.js` file just re-exports the `.ts`. It must exist because webpack resolves `.js` before `.ts`, while `tsx` does the opposite. Upstream keeps two full implementations, so a sync will conflict there: port the change to the `.ts` and keep our re-export. Don't add new pairs.
+1. **Some `src/server/` modules have both a `.js` and a `.ts` file. Edit only the `.ts`.** For `db`, `database-prisma`, `lib/autoSyncInit`, `lib/repositoryUrlValidation`, `lib/gitProvider/index` and `services/repositoryService`, the `.js` file just re-exports the `.ts`. It must exist because webpack resolves `.js` before `.ts`, while `tsx` does the opposite. Don't add new pairs.
 2. **The updater deletes and replaces the app directory.** It installs releases from this fork. See [Updater](#updater) before changing it.
 3. **Database migrations run before `npm start` and `npm run dev:server`** (`db:deploy`), but not on build, `npm run dev`, or when running `node server.js` directly. A failed migration prints a warning and the app still starts, so check the log if DB calls fail.
 4. **`npm run dev` has no WebSocket endpoint**, so terminals don't work. Use `npm run dev:server`.
@@ -44,7 +44,7 @@ npx prisma migrate dev --name my_change    # after editing schema.prisma
 
 - `npm start` alone runs in dev mode: `server.js` checks `NODE_ENV`, and the script doesn't set it.
 - The server binds to `::`, so it needs IPv6 support in the kernel.
-- **Lint baseline** (at upstream `df783e6`): 58 errors, 18 warnings. Don't add to it. Don't mass-fix it either, as that creates merge conflicts. `npm run check` fails for the same reason.
+- **Lint baseline** (at upstream `df783e6`): 58 errors, 18 warnings. Don't add to it. `npm run check` fails for the same reason. Cleaning it up is fine, but in its own PR.
 - **Test coverage is minimal**: only `src/server/lib/releases.test.ts` and a placeholder. Green tests prove little. Add real tests for new logic, preferably pure functions such as command builders and parsers. Test files go next to the code or in `__tests__/`.
 - **CI may not be running.** GitHub disables Actions on new forks until the owner enables them in the Actions tab, so run the checks above locally. Once enabled, `.github/workflows/node.js.yml` runs `npm ci`, build and test on pushes and PRs to `main`, but not lint.
 - Execution hosts need `ssh`, `sshpass` and `rsync` on the app machine, and `rsync` on the PVE host.
@@ -148,7 +148,7 @@ curl -fsSL https://raw.githubusercontent.com/BenBaril83/proxmoxve-local/main/upd
 bash update.sh
 ```
 
-Until that is done, "Update Now" on such an install still pulls from upstream. The community helper script (`ct/pve-scripts-local.sh`) also installs upstream.
+Until that is done, "Update Now" on such an install still points at the archived project and will never offer our changes. Don't use the community helper script (`ct/pve-scripts-local.sh`) for new installs: it is written for the original project.
 
 ## Making changes
 
@@ -173,32 +173,21 @@ Security rules:
 - Never return or log passwords, keys, passphrases or environment variable values. Use `logger` and `withApiLogging`, which redact.
 - Never test destructive operations against a real Proxmox host without the owner's explicit approval.
 
-## Maintaining the fork
+## Maintaining the project
 
-One-time setup: `git remote add upstream https://github.com/community-scripts/ProxmoxVE-Local.git`
+The original `ProxmoxVE-Local` repository is archived, so there is no upstream to merge from or send pull requests to. That leaves these jobs to us:
 
-```bash
-git fetch upstream
-git switch -c sync/upstream-YYYY-MM-DD origin/main
-git merge upstream/main        # merge, don't rebase published history
-npm ci && npm run typecheck && npm run test:run && npm run build
-```
+- **Dependency and security updates.** `npm ci` reported 35 known vulnerabilities (3 critical) in December 2026. Update in small PRs, and run all checks for each.
+- **`scripts/core/*.func`.** These are adapted copies of the libraries in the separate [ProxmoxVE](https://github.com/community-scripts/ProxmoxVE) scripts repository. Scripts are downloaded fresh from there but run against our copies, so a new script can need a function we don't have. When refreshing them, keep the local changes (such as preferring local `core/` and `install/` files) and test creating a container.
+- **External services.** The catalogue depends on `PB_URL` and downloads depend on `REPO_URL`. Both are run by the community project and can change without notice.
 
-After a sync, check for: new migrations, `.js`/`.ts` pairs that must stay re-exports, updater scripts still pointing at this fork (and `UPDATER_VERSION` keeping its suffix), and new unauthenticated REST routes.
+We are free to refactor inherited code. Keep refactors in separate PRs from features, and never edit a migration that has shipped.
 
-To keep merges easy:
+Pull requests target **this repository's `main`**. Fill in `.github/pull_request_template.md`, but ignore its inherited rule about a development branch. `CODEOWNERS` and the release workflows are inherited too: once Actions is enabled, `release-drafter` runs on every push to `main`, and "Publish draft release" pushes a version bump and a tag.
 
-- Put our features in new files, with small hooks into upstream files. The files most likely to conflict are `server.js`, `installedScripts.ts`, `GeneralSettingsModal.tsx`, `InstalledScriptsTab.tsx` and `page.tsx`.
-- Don't reformat, rename or tidy upstream code along the way.
-- Don't edit `scripts/core/*.func` unless necessary. They are vendored and change often.
-- Keep our migrations separate from upstream's, and don't change upstream's.
-- List our changes below.
+### Changes since the original project
 
-Pull requests: ours target **this fork's `main`**. Fill in `.github/pull_request_template.md`. Its rule that PRs must target the development branch applies only to contributions sent upstream; send those only when the owner asks. The release workflows and `CODEOWNERS` also come from upstream: once Actions is enabled, `release-drafter` runs on every push to `main`, and "Publish draft release" pushes a version bump and a tag.
-
-### Fork changes
-
-Add a line for each difference from upstream: what, why, and the main files.
+Starting point: `df783e6`. Add a line for each notable change: what, why, and the main files.
 
 - Added `AGENTS.md` and `CLAUDE.md`.
 - Updates come from this fork's releases, and a failed release lookup or download no longer deletes the app: `lib/releases.ts`, `routers/version.ts`, `update.sh`, `update-engine.sh`, `pre-release-updater.sh`, `UPDATER_VERSION`, `Footer.tsx`, README clone URL.
