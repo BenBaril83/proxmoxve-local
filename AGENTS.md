@@ -16,20 +16,9 @@ PVE Scripts Local is a self-hosted web UI for the Proxmox VE community helper sc
 
 ## Read this first: traps
 
-1. **Twin `.js`/`.ts` modules: both are live.** `server.js` (run through `tsx`) loads the `.ts` copy; the Next.js bundle (webpack) loads the `.js` copy, even for extensionless imports. `tsc` checks callers against the `.ts` types, so a missing `.js` change passes typecheck and fails at runtime. **Change both copies**:
-
-   | Module in `src/server/` | Used for |
-   | --- | --- |
-   | `db` | Prisma client singleton |
-   | `database-prisma` | all main data access |
-   | `lib/autoSyncInit` | startup, cron and shutdown |
-   | `lib/repositoryUrlValidation` | Git URL parsing |
-   | `services/repositoryService` | repository rows |
-   | `services/githubJsonService` | unused legacy code |
-
-   `lib/gitProvider/index.js` only re-exports the `.ts`. Don't add new twins: write one file.
-2. **"Update Now" in the UI replaces our fork with upstream.** See [Updater](#updater).
-3. **Nothing migrates the database at startup or build.** Run `npx prisma migrate deploy` yourself. Without it the app starts, but every DB call fails with "table does not exist".
+1. **Some `src/server/` modules have both a `.js` and a `.ts` file. Edit only the `.ts`.** For `db`, `database-prisma`, `lib/autoSyncInit`, `lib/repositoryUrlValidation`, `lib/gitProvider/index` and `services/repositoryService`, the `.js` file just re-exports the `.ts`. It must exist because webpack resolves `.js` before `.ts`, while `tsx` does the opposite. Upstream keeps two full implementations, so a sync will conflict there: port the change to the `.ts` and keep our re-export. Don't add new pairs.
+2. **The updater deletes and replaces the app directory.** It installs releases from this fork. See [Updater](#updater) before changing it.
+3. **Database migrations run before `npm start` and `npm run dev:server`** (`db:deploy`), but not on build, `npm run dev`, or when running `node server.js` directly. A failed migration prints a warning and the app still starts, so check the log if DB calls fail.
 4. **`npm run dev` has no WebSocket endpoint**, so terminals don't work. Use `npm run dev:server`.
 5. **Parts of the README are wrong or stale**: it mentions PostgreSQL, Next.js 15, Node 22 and `data/settings.db`. The code uses SQLite, Next.js 16, Node 24+ and `DATABASE_URL`. Trust the code.
 6. **Some code is dead**: `src/server/api/websocket/handler.ts` (the real handler is in `server.js`) and `services/githubJsonService.*`. Don't build on them.
@@ -41,9 +30,8 @@ Requires Node >= 24 (`engines`, CI). `.npmrc` sets `legacy-peer-deps`.
 ```bash
 npm ci                          # install; postinstall generates the Prisma client
 cp .env.example .env            # then set DATABASE_URL, e.g. "file:./data/pve-scripts.db"
-npx prisma migrate deploy       # create/upgrade the database
 
-npm run dev:server              # full app with terminals, http://localhost:3000 (PORT to change)
+npm run dev:server              # migrates the DB, then runs the full app with terminals, http://localhost:3000 (PORT to change)
 npm run build && NODE_ENV=production npm start   # production
 
 npm run typecheck               # must pass
@@ -57,8 +45,8 @@ npx prisma migrate dev --name my_change    # after editing schema.prisma
 - `npm start` alone runs in dev mode: `server.js` checks `NODE_ENV`, and the script doesn't set it.
 - The server binds to `::`, so it needs IPv6 support in the kernel.
 - **Lint baseline** (at upstream `df783e6`): 58 errors, 18 warnings. Don't add to it. Don't mass-fix it either, as that creates merge conflicts. `npm run check` fails for the same reason.
-- **Tests are a placeholder** (`AlwaysPass.test.tsx`), so green tests prove nothing. Add real tests for new logic, preferably pure functions such as command builders and parsers. Test files go next to the code or in `__tests__/`.
-- **CI does not currently run on this fork**, so run the checks above locally. As of 2026-12, no workflows are registered (GitHub disables Actions on new forks until the owner enables them), and `.github/workflows/node.js.yml` defines `permissions:` twice, which GitHub Actions rejects as invalid. Once both are fixed, it runs `npm ci`, build and test on pushes and PRs to `main`, but not lint.
+- **Test coverage is minimal**: only `src/server/lib/releases.test.ts` and a placeholder. Green tests prove little. Add real tests for new logic, preferably pure functions such as command builders and parsers. Test files go next to the code or in `__tests__/`.
+- **CI may not be running.** GitHub disables Actions on new forks until the owner enables them in the Actions tab, so run the checks above locally. Once enabled, `.github/workflows/node.js.yml` runs `npm ci`, build and test on pushes and PRs to `main`, but not lint.
 - Execution hosts need `ssh`, `sshpass` and `rsync` on the app machine, and `rsync` on the PVE host.
 
 ## Architecture
@@ -139,28 +127,34 @@ There is no global middleware. The tRPC route guards all procedures at once (hen
 
 ### Updater
 
-`version.executeUpdate` downloads `update.sh` from upstream and runs it. That runs `update-engine.sh`, which installs the newest upstream release, pre-releases included, over the app directory. It keeps `data/`, `.env` and `scripts/{ct,install,tools,vm}`, and **discards everything else, including our features**.
+Updates come from **published GitHub releases of this fork** (`BenBaril83/proxmoxve-local`), never from upstream. Stable releases only, unless pre-releases are enabled in Settings (`ALLOW_PRERELEASE`).
 
-The current `VERSION` is `untagged-…`, which never equals a release tag, so the UI will keep offering an update whenever its release check succeeds.
+"Update Now" (`version.executeUpdate`) finds the newest release, then runs that tag's `update.sh`, which fetches the matching `update-engine.sh`. The engine downloads the release, backs up `data/`, `.env` and `scripts/{ct,install,tools,vm}`, **deletes the rest of the app directory**, installs, builds, writes the tag to `VERSION`, and restarts.
 
-Until this is changed, don't use "Update Now" or `update.sh` on our install. Deploy from git instead:
+To ship an update: merge to `main`, then publish a GitHub release from `main` with a tag like `v1.3.0`. Tags must start with `v`. `VERSION` needs no manual bump. The inherited "Publish draft release" workflow isn't needed.
+
+When changing the updater:
+
+- The repo name is set in `src/server/lib/releases.ts`, `update.sh`, `update-engine.sh` and `pre-release-updater.sh`. A test checks that they agree.
+- **Bump `UPDATER_VERSION` whenever `update-engine.sh` changes**, or existing installs keep the old engine. Keep the `-fork.N` suffix so it never equals an upstream version.
+- `set -e` doesn't work inside `main` in `update-engine.sh`, because it is called as `if ! main`. Check every failure explicitly before anything is deleted.
+- Rollback restores data and settings, not the previous application code.
+
+**Moving an existing upstream install to this fork** (once, after the first release here; back up `data/` and `.env` first):
 
 ```bash
-# in the app directory; back up data/ and .env first
-systemctl stop pvescriptslocal
-git pull --ff-only && npm ci && npx prisma migrate deploy && npm run build
-systemctl start pvescriptslocal
+cd /opt/ProxmoxVE-Local
+curl -fsSL https://raw.githubusercontent.com/BenBaril83/proxmoxve-local/main/update.sh -o update.sh
+bash update.sh
 ```
 
-Installs made by the helper script may not be git checkouts, and point at upstream. Check with `git remote -v`.
-
-To make the updater fork-safe, change every upstream reference together: `routers/version.ts` (API URLs and `update.sh` URL), `update.sh`, `update-engine.sh`, `pre-release-updater.sh` and `Footer.tsx`.
+Until that is done, "Update Now" on such an install still pulls from upstream. The community helper script (`ct/pve-scripts-local.sh`) also installs upstream.
 
 ## Making changes
 
 **New tRPC feature**: add a router in `src/server/api/routers/` with Zod inputs, register it in `root.ts`, and call it through `api.<router>.<procedure>` from `~/trpc/react`. Existing procedures return `{ success, error, … }` instead of throwing, and callers check `success`. Add slow SSH queries to `SLOW_QUERY_PATHS`.
 
-**Schema change**: edit `schema.prisma`, create a migration, commit both, and update both `database-prisma` copies. Never edit an applied migration.
+**Schema change**: edit `schema.prisma`, create a migration, commit both, and update `database-prisma.ts`. Never edit an applied migration.
 
 **New terminal operation**: add the flag to `WebSocketMessage`, validate its inputs in `validateExecutionParams`, branch in `handleMessage`, and send it from `Terminal.tsx`.
 
@@ -190,7 +184,7 @@ git merge upstream/main        # merge, don't rebase published history
 npm ci && npm run typecheck && npm run test:run && npm run build
 ```
 
-After a sync, check for: new migrations, changes to only one copy of a twin module, updater changes, and new unauthenticated REST routes.
+After a sync, check for: new migrations, `.js`/`.ts` pairs that must stay re-exports, updater scripts still pointing at this fork (and `UPDATER_VERSION` keeping its suffix), and new unauthenticated REST routes.
 
 To keep merges easy:
 
@@ -207,3 +201,7 @@ Pull requests: ours target **this fork's `main`**. Fill in `.github/pull_request
 Add a line for each difference from upstream: what, why, and the main files.
 
 - Added `AGENTS.md` and `CLAUDE.md`.
+- Updates come from this fork's releases, and a failed release lookup or download no longer deletes the app: `lib/releases.ts`, `routers/version.ts`, `update.sh`, `update-engine.sh`, `pre-release-updater.sh`, `UPDATER_VERSION`, `Footer.tsx`, README clone URL.
+- Migrations run automatically before start: `package.json`.
+- Duplicate `.js` modules replaced with re-exports of the `.ts`: `src/server/`.
+- Removed the duplicate `permissions:` key that made the CI workflow invalid: `node.js.yml`.
